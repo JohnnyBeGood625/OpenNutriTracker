@@ -6,6 +6,9 @@ import 'package:opennutritracker/core/styles/dimens.dart';
 import 'package:opennutritracker/core/utils/extensions.dart';
 import 'package:opennutritracker/generated/l10n.dart';
 import 'package:table_calendar/table_calendar.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
+import 'package:opennutritracker/core/utils/locator.dart';
+import 'package:opennutritracker/core/utils/rating_scale.dart';
 
 class DiaryTableCalendar extends StatefulWidget {
   final Function(DateTime, Map<String, TrackedDayEntity>) onDateSelected;
@@ -16,10 +19,6 @@ class DiaryTableCalendar extends StatefulWidget {
 
   final Map<String, TrackedDayEntity> trackedDaysMap;
 
-  /// The keys of the days with at least one entry logged. Only these are
-  /// marked: a row can outlive its day's entries, kept for its goals.
-  final Set<String> daysWithEntries;
-
   const DiaryTableCalendar({
     super.key,
     required this.onDateSelected,
@@ -28,7 +27,6 @@ class DiaryTableCalendar extends StatefulWidget {
     required this.currentDate,
     required this.selectedDate,
     required this.trackedDaysMap,
-    required this.daysWithEntries,
   });
 
   @override
@@ -54,6 +52,17 @@ double _weekdayRowHeight(BuildContext context, TextStyle style) =>
 class _DiaryTableCalendarState extends State<DiaryTableCalendar> {
   @override
   Widget build(BuildContext context) {
+    final journal = locator.isRegistered<DayJournalRepository>()
+        ? locator<DayJournalRepository>()
+        : null;
+    if (journal == null) return _buildCalendar(context, null);
+    return ListenableBuilder(
+      listenable: journal.listenable(),
+      builder: (context, _) => _buildCalendar(context, journal),
+    );
+  }
+
+  Widget _buildCalendar(BuildContext context, DayJournalRepository? journal) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final palette = isDark ? AppPalette.dark : AppPalette.light;
     final accent = Theme.of(context).colorScheme.primary;
@@ -130,7 +139,6 @@ class _DiaryTableCalendarState extends State<DiaryTableCalendar> {
             widget.onDateSelected(selectedDay, widget.trackedDaysMap);
           },
           calendarStyle: CalendarStyle(
-            markersMaxCount: 1,
             defaultTextStyle: textTheme.bodyMedium?.copyWith(color: palette.textStrong) ?? const TextStyle(),
             weekendTextStyle: textTheme.bodyMedium?.copyWith(color: palette.textStrong) ?? const TextStyle(),
             outsideTextStyle: textTheme.bodyMedium?.copyWith(color: palette.textMuted) ?? const TextStyle(),
@@ -155,27 +163,38 @@ class _DiaryTableCalendarState extends State<DiaryTableCalendar> {
           ),
           selectedDayPredicate: (day) => isSameDay(widget.selectedDate, day),
           calendarBuilders: CalendarBuilders(
-            markerBuilder: (context, date, events) {
-              final key = date.toParsedDay();
-              final trackedDay = widget.trackedDaysMap[key];
-              // A day with nothing logged gets no marker, even with a row
-              // that keeps its goals (#1440). Asked of the entries, not the
-              // row's totals: a zero-calorie entry still counts as logged,
-              // and a deleted entry can leave a rounding residue behind.
-              if (trackedDay != null && widget.daysWithEntries.contains(key)) {
-                return Container(
-                  margin: const EdgeInsets.only(top: 10),
-                  padding: const EdgeInsets.all(1),
+            prioritizedBuilder: (context, date, focusedDay) {
+              final rating = journal
+                  ?.evaluation(date.toParsedDay())
+                  ?.rating;
+              final selected = isSameDay(widget.selectedDate, date);
+              final today = isSameDay(widget.currentDate, date);
+              // An ordinary unrated day keeps the package's own look.
+              if (rating == null && !selected && !today) return null;
+              final colors = rating == null ? null : ratingColors(rating);
+              return Center(
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: trackedDay.getCalendarDayRatingColor(context),
+                    color: colors?.fill,
+                    border: selected
+                        ? Border.all(color: palette.textStrong, width: 3)
+                        : null,
                   ),
-                  width: 5.0,
-                  height: 5.0,
-                );
-              } else {
-                return const SizedBox();
-              }
+                  child: Text(
+                    '${date.day}',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors?.text ?? palette.textStrong,
+                      fontWeight: today || selected ? FontWeight.w800 : null,
+                      decoration: today ? TextDecoration.underline : null,
+                      decorationColor: colors?.text ?? palette.textStrong,
+                    ),
+                  ),
+                ),
+              );
             },
           ),
         ),

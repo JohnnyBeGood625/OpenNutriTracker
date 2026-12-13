@@ -35,6 +35,49 @@ class _ExportImportDialogState extends State<ExportImportDialog> {
   final _calendarDayBloc = locator<CalendarDayBloc>();
 
   ExportFormat _exportFormat = ExportFormat.json;
+  DateTime? _from;
+  DateTime? _to;
+
+  Widget _dateButton({
+    required String identifier,
+    required String label,
+    required DateTime? value,
+    required ValueChanged<DateTime?> onChanged,
+  }) {
+    final material = MaterialLocalizations.of(context);
+    return Row(
+      children: [
+        Expanded(child: Text(label)),
+        Semantics(
+          identifier: identifier,
+          child: TextButton(
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: value ?? DateTime.now(),
+                firstDate: DateTime(2000),
+                lastDate: DateTime.now(),
+              );
+              if (picked != null && mounted) {
+                setState(() => onChanged(picked));
+              }
+            },
+            child: Text(
+              value == null
+                  ? S.of(context).exportAllDatesLabel
+                  : material.formatMediumDate(value),
+            ),
+          ),
+        ),
+        if (value != null)
+          IconButton(
+            icon: const Icon(Icons.close_rounded, size: 18),
+            tooltip: S.of(context).exportAllDatesLabel,
+            onPressed: () => setState(() => onChanged(null)),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +135,19 @@ class _ExportImportDialogState extends State<ExportImportDialog> {
                 ),
               ],
               const SizedBox(height: 12),
+              _dateButton(
+                identifier: 'export-from-date',
+                label: S.of(context).exportFromLabel,
+                value: _from,
+                onChanged: (day) => _from = day,
+              ),
+              _dateButton(
+                identifier: 'export-to-date',
+                label: S.of(context).exportToLabel,
+                value: _to,
+                onChanged: (day) => _to = day,
+              ),
+              const SizedBox(height: 12),
               BlocBuilder<ExportImportBloc, ExportImportState>(
                 bloc: _exportImportBloc,
                 builder: (context, state) {
@@ -145,9 +201,18 @@ class _ExportImportDialogState extends State<ExportImportDialog> {
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: () => _exportImportBloc.add(
-            ExportDataEvent(format: _exportFormat),
-          ),
+          onPressed: () {
+            // Picked in the wrong order, the two ends are swapped.
+            final swapped =
+                _from != null && _to != null && _from!.isAfter(_to!);
+            _exportImportBloc.add(
+              ExportDataEvent(
+                format: _exportFormat,
+                from: swapped ? _to : _from,
+                to: swapped ? _from : _to,
+              ),
+            );
+          },
           child: Text(S.of(context).exportAction),
         ),
         TextButton(

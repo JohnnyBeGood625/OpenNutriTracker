@@ -96,6 +96,9 @@ android {
         }
         full {
             dimension "version"
+            // This build installs next to the store app, not over it.
+            applicationIdSuffix ".daniel"
+            resValue "string", "app_name", "ONT Daniel"
         }
     }
     buildTypes {

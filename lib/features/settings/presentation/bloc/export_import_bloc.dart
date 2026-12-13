@@ -70,6 +70,8 @@ class ExportImportBloc extends Bloc<ExportImportEvent, ExportImportState> {
           format: event.format,
           goalSettingsJsonFileName: goalSettingsJsonFileName,
           favouriteJsonFileName: favouriteJsonFileName,
+          from: event.from,
+          to: event.to,
         );
 
         if (result) {

@@ -5,6 +5,9 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:meta/meta.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
+import 'package:opennutritracker/core/utils/calc/day_boundary_calc.dart';
+import 'package:opennutritracker/core/utils/extensions.dart';
 import 'package:opennutritracker/core/data/data_source/custom_meal_data_source.dart';
 import 'package:opennutritracker/core/data/dbo/favourite_meal_dbo.dart';
 import 'package:opennutritracker/core/data/dbo/intake_dbo.dart';
@@ -42,6 +45,9 @@ class ExportDataUsecase {
   final ConfigRepository _configRepository;
   final FavouriteMealRepository _favouriteMealRepository;
 
+  /// Null only in tests that do not look at evaluations or saved meals.
+  final DayJournalRepository? _journal;
+
   ExportDataUsecase(
     this._userActivityRepository,
     this._intakeRepository,
@@ -51,8 +57,9 @@ class ExportDataUsecase {
     this._weightLogRepository,
     this._customActivityTemplateRepository,
     this._configRepository,
-    this._favouriteMealRepository,
-  );
+    this._favouriteMealRepository, {
+    DayJournalRepository? journal,
+  }) : _journal = journal;
 
   /// Exports user activity, intake, tracked day, recipe, weight-log, Custom
   /// activity template and favourites data, plus the profile's goal
@@ -79,8 +86,12 @@ class ExportDataUsecase {
     String userIntakeCsvFileName = 'user_intake.csv',
     String trackedDayCsvFileName = 'user_tracked_day.csv',
     String goalSettingsJsonFileName = 'goal_settings.json',
+    DateTime? from,
+    DateTime? to,
   }) async {
     final archive = await assembleArchive(
+      from: from,
+      to: to,
       format: format,
       userActivityJsonFileName: userActivityJsonFileName,
       userIntakeJsonFileName: userIntakeJsonFileName,
@@ -156,16 +167,31 @@ class ExportDataUsecase {
     String userActivityCsvFileName = 'user_activity.csv',
     String userIntakeCsvFileName = 'user_intake.csv',
     String trackedDayCsvFileName = 'user_tracked_day.csv',
+    DateTime? from,
+    DateTime? to,
   }) async {
     final archive = Archive();
+    final fromKey = from?.toParsedDay();
+    final toKey = to?.toParsedDay();
+    // `yyyy-MM-dd` keys sort like the dates they name. Both ends count.
+    bool inRange(String dayKey) =>
+        (fromKey == null || dayKey.compareTo(fromKey) >= 0) &&
+        (toKey == null || dayKey.compareTo(toKey) <= 0);
     final imagePaths = <String>[];
 
     // Serialize the data and its boundary together before a boundary move
     // or profile switch can change either half of the backup.
     await withTrackedDayLock(() async {
       // Activity dataset
-      final fullUserActivity = await _userActivityRepository
-          .getAllUserActivityDBO();
+      final config = await _configRepository.getConfigDBO();
+      final offset = DayBoundaryCalc.totalMinutesOf(
+        config.dayStartOffsetHours ?? 0,
+        config.dayStartOffsetMinutes ?? 0,
+      );
+      final fullUserActivity = (await _userActivityRepository
+              .getAllUserActivityDBO())
+          .where((a) => inRange(DayBoundaryCalc.dayKeyOf(a.date, offset)))
+          .toList();
       if (format == ExportFormat.json) {
         final bytes = utf8.encode(
           jsonEncode(fullUserActivity.map((a) => a.toJson()).toList()),
@@ -183,7 +209,9 @@ class ExportDataUsecase {
       }
 
       // Intake dataset
-      final fullIntake = await _intakeRepository.getAllIntakesDBO();
+      final fullIntake = (await _intakeRepository.getAllIntakesDBO())
+          .where((i) => inRange(DayBoundaryCalc.dayKeyOf(i.dateTime, offset)))
+          .toList();
       if (format == ExportFormat.json) {
         final bytes = utf8.encode(
           jsonEncode(fullIntake.map((i) => i.toJson()).toList()),
@@ -199,7 +227,10 @@ class ExportDataUsecase {
       }
 
       // Tracked day dataset
-      final fullTrackedDay = await _trackedDayRepository.getAllTrackedDaysDBO();
+      final fullTrackedDay =
+          (await _trackedDayRepository.getAllTrackedDaysDBO())
+              .where((d) => inRange(d.day.toParsedDay()))
+              .toList();
       if (format == ExportFormat.json) {
         final bytes = utf8.encode(
           jsonEncode(fullTrackedDay.map((d) => d.toJson()).toList()),
@@ -214,6 +245,47 @@ class ExportDataUsecase {
         archive.addFile(
           ArchiveFile(trackedDayCsvFileName, bytes.length, bytes),
         );
+      }
+
+      final journal = _journal;
+      if (journal != null) {
+        final evaluations = Map.fromEntries(
+          journal.allEvaluations().entries.where((e) => inRange(e.key)),
+        );
+        if (format == ExportFormat.json) {
+          final bytes = utf8.encode(
+            jsonEncode(evaluations.map((k, v) => MapEntry(k, v.toJson()))),
+          );
+          archive.addFile(
+            ArchiveFile('day_evaluations.json', bytes.length, bytes),
+          );
+          final savedMeals = journal.savedMeals();
+          final savedBytes = utf8.encode(
+            jsonEncode(savedMeals.map((m) => m.toJson()).toList()),
+          );
+          archive.addFile(
+            ArchiveFile('saved_meals.json', savedBytes.length, savedBytes),
+          );
+          imagePaths.addAll(
+            userImagePaths(
+              recipes: const [],
+              customMeals: const [],
+              intakes: savedMeals.expand((m) => m.items),
+            ),
+          );
+        } else {
+          String quote(String value) => '"${value.replaceAll('"', '""')}"';
+          final csv = [
+            'date,rating,evaluation',
+            for (final key in evaluations.keys.toList()..sort())
+              '$key,${evaluations[key]!.rating ?? ''},'
+                  '${quote(evaluations[key]!.text)}',
+          ].join('\n');
+          final bytes = utf8.encode(csv);
+          archive.addFile(
+            ArchiveFile('day_evaluations.csv', bytes.length, bytes),
+          );
+        }
       }
 
       // The boundary those rows are keyed by (#1317), so a restore under
@@ -278,7 +350,9 @@ class ExportDataUsecase {
         );
 
         // Weight-log dataset
-        final fullWeightLog = await _weightLogRepository.getAllEntriesDBO();
+        final fullWeightLog = (await _weightLogRepository.getAllEntriesDBO())
+            .where((w) => inRange(w.date.toParsedDay()))
+            .toList();
         final weightLogBytes = utf8.encode(
           jsonEncode(fullWeightLog.map((entry) => entry.toJson()).toList()),
         );
@@ -324,7 +398,7 @@ class ExportDataUsecase {
       }
     });
 
-    for (final path in imagePaths) {
+    for (final path in imagePaths.toSet()) {
       await _addUserImage(archive, path);
     }
     return archive;

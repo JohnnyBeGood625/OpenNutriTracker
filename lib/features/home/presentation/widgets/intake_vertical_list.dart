@@ -1,6 +1,8 @@
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
 import 'package:opennutritracker/core/data/repository/recipe_repository.dart';
+import 'package:opennutritracker/features/home/presentation/widgets/saved_meals.dart';
 import 'package:opennutritracker/core/domain/entity/intake_entity.dart';
 import 'package:opennutritracker/core/domain/entity/tracked_day_entity.dart';
 import 'package:opennutritracker/core/domain/usecase/get_profiles_usecase.dart';
@@ -226,6 +228,14 @@ class _IntakeVerticalListState extends State<IntakeVerticalList> {
                       final onDeleteIntake = widget.onDeleteIntakeCallback;
                       final trackedDay = widget.trackedDayEntity;
                       switch (selection) {
+                        case VerticalListPopupMenuSelections.onSaveMeal:
+                          await saveSectionAsMeal(context, intakes);
+                        case VerticalListPopupMenuSelections.onAddSavedMeal:
+                          await addSavedMeal(
+                            context,
+                            type: widget.addMealType.getIntakeType(),
+                            day: widget.day,
+                          );
                         case VerticalListPopupMenuSelections.onCopy:
                           final copyDialog =
                               CopyDialog(initialValue: widget.addMealType);
@@ -295,6 +305,18 @@ class _IntakeVerticalListState extends State<IntakeVerticalList> {
                     },
                     itemBuilder: (BuildContext context) =>
                         <PopupMenuEntry<VerticalListPopupMenuSelections>>[
+                          if (locator.isRegistered<DayJournalRepository>() &&
+                              widget.intakeList.isNotEmpty)
+                            PopupMenuItem<VerticalListPopupMenuSelections>(
+                              value: VerticalListPopupMenuSelections.onSaveMeal,
+                              child: Text(S.of(context).saveMealAction),
+                            ),
+                          if (locator.isRegistered<DayJournalRepository>())
+                            PopupMenuItem<VerticalListPopupMenuSelections>(
+                              value: VerticalListPopupMenuSelections
+                                  .onAddSavedMeal,
+                              child: Text(S.of(context).addSavedMealAction),
+                            ),
                           if (widget.onCopyIntakeCallback != null &&
                               totalKcal > 0)
                             PopupMenuItem<VerticalListPopupMenuSelections>(

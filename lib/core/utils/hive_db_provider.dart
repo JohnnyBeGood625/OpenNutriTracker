@@ -69,6 +69,8 @@ class HiveDBProvider extends ChangeNotifier {
   // #471: registry of profiles. Global — shared across every profile so
   // the app can enumerate and switch profiles before any one of them is
   // active.
+  static const dayJournalBoxName = 'DayJournalBox';
+  static const savedMealBoxName = 'SavedMealBox';
   static const profileBoxName = 'ProfileBox';
   // #471: app-wide settings shared across every profile (theme, language,
   // units, notifications, anonymous-data consent, view preferences, ...).
@@ -90,6 +92,8 @@ class HiveDBProvider extends ChangeNotifier {
     waterIntakeBoxName,
     fastingBoxName,
     favouriteMealBoxName,
+    dayJournalBoxName,
+    savedMealBoxName,
   ];
 
   // Global boxes — opened once, never closed on a profile switch.
@@ -118,6 +122,8 @@ class HiveDBProvider extends ChangeNotifier {
   Box<WaterIntakeDBO>? _waterIntakeBox;
   Box<FastingSessionDBO>? _fastingBox;
   Box<FavouriteMealDBO>? _favouriteMealBox;
+  Box<String>? _dayJournalBox;
+  Box<String>? _savedMealBox;
 
   late final HiveAesCipher _cipher;
   String _activeProfileId = '';
@@ -141,6 +147,17 @@ class HiveDBProvider extends ChangeNotifier {
       _requireBox(_fastingBox, fastingBoxName);
   Box<FavouriteMealDBO> get favouriteMealBox =>
       _requireBox(_favouriteMealBox, favouriteMealBoxName);
+
+  Box<String> get dayJournalBox =>
+      _requireBox(_dayJournalBox, dayJournalBoxName);
+  Box<String> get savedMealBox =>
+      _requireBox(_savedMealBox, savedMealBoxName);
+
+  /// The string boxes that are open, for wiping a profile's data.
+  List<Box<String>> get openJournalBoxes => [
+    if (_dayJournalBox != null) _dayJournalBox!,
+    if (_savedMealBox != null) _savedMealBox!,
+  ];
 
   Box<T> _requireBox<T>(Box<T>? box, String name) {
     if (_switching) {
@@ -241,6 +258,12 @@ class HiveDBProvider extends ChangeNotifier {
     _favouriteMealBox = await _openEncryptedBox(
       boxNameFor(favouriteMealBoxName, suffix),
     );
+    _dayJournalBox = await _openEncryptedBox(
+      boxNameFor(dayJournalBoxName, suffix),
+    );
+    _savedMealBox = await _openEncryptedBox(
+      boxNameFor(savedMealBoxName, suffix),
+    );
   }
 
   Future<void> _closeActiveProfileBoxes() async {
@@ -254,6 +277,8 @@ class HiveDBProvider extends ChangeNotifier {
       if (_waterIntakeBox != null) _waterIntakeBox!.close(),
       if (_fastingBox != null) _fastingBox!.close(),
       if (_favouriteMealBox != null) _favouriteMealBox!.close(),
+      if (_dayJournalBox != null) _dayJournalBox!.close(),
+      if (_savedMealBox != null) _savedMealBox!.close(),
     ]);
     _configBox = null;
     _intakeBox = null;
@@ -264,6 +289,8 @@ class HiveDBProvider extends ChangeNotifier {
     _waterIntakeBox = null;
     _fastingBox = null;
     _favouriteMealBox = null;
+    _dayJournalBox = null;
+    _savedMealBox = null;
   }
 
   /// Opens (or returns the already-open) box for an arbitrary profile

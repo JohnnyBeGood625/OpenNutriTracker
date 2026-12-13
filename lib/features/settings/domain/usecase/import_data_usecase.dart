@@ -12,6 +12,7 @@ import 'package:opennutritracker/core/data/dbo/tracked_day_dbo.dart';
 import 'package:opennutritracker/core/data/dbo/weight_log_dbo.dart';
 import 'package:opennutritracker/core/data/repository/config_repository.dart';
 import 'package:opennutritracker/core/data/repository/custom_activity_template_repository.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
 import 'package:opennutritracker/core/data/repository/favourite_meal_repository.dart';
 import 'package:opennutritracker/core/data/repository/intake_repository.dart';
 import 'package:opennutritracker/core/data/repository/recipe_repository.dart';
@@ -60,6 +61,9 @@ class ImportDataUsecase {
   /// path, a pick of the wrong file) can only be driven from here.
   final PickImportFile _pickFile;
 
+  /// Null only in tests that do not look at evaluations or saved meals.
+  final DayJournalRepository? _journal;
+
   /// Null only in tests that do not look at the rows' keys.
   final RestoreTrackedDays? _restoreTrackedDays;
 
@@ -74,7 +78,9 @@ class ImportDataUsecase {
     this._favouriteMealRepository, {
     PickImportFile pickFile = _pickAnyFile,
     RestoreTrackedDays? restoreTrackedDays,
+    DayJournalRepository? journal,
   }) : _pickFile = pickFile,
+       _journal = journal,
        _restoreTrackedDays = restoreTrackedDays;
 
   /// Imports user activity, intake, tracked day, and (optionally) recipe,
@@ -173,6 +179,30 @@ class ImportDataUsecase {
       TrackedDayBoundaryRecord.fromJson,
     );
 
+    // Evaluations and saved meals, decoded before any write like the rest.
+    final evaluationFile = archive.findFile('day_evaluations.json');
+    final evaluations = evaluationFile == null
+        ? null
+        : ExportImportFailure.guardSync(
+            ExportImportFailureReason.unreadableOrWrongFormat,
+            'Could not parse ${evaluationFile.name}',
+            () =>
+                (_decodeFinite(
+                          utf8.decode(evaluationFile.content as List<int>),
+                        )
+                        as Map<String, dynamic>)
+                    .map(
+                      (key, value) => MapEntry(
+                        key,
+                        DayEvaluation.fromJson(value as Map<String, dynamic>),
+                      ),
+                    ),
+          );
+    final savedMealFile = archive.findFile('saved_meals.json');
+    final savedMeals = savedMealFile == null
+        ? null
+        : _decodeJsonList(savedMealFile, SavedMeal.fromJson);
+
     final imported = await withTrackedDayLockOnProfile(() async {
       await _writeEntriesAndRows(
         userActivityDBOs,
@@ -204,6 +234,16 @@ class ImportDataUsecase {
           mealKcalSharesPct: goalSettings.mealKcalSharesPct,
           dailyWaterGoalMl: goalSettings.dailyWaterGoalMl,
         );
+      }
+
+      final journal = _journal;
+      if (journal != null) {
+        for (final entry in (evaluations ?? {}).entries) {
+          await journal.saveEvaluation(entry.key, entry.value);
+        }
+        for (final meal in savedMeals ?? <SavedMeal>[]) {
+          await journal.saveMeal(meal);
+        }
       }
 
       final recipeDir = await UserImageStorage.ensureDirectory(

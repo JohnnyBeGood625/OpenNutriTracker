@@ -10,10 +10,18 @@ class ExportDataEvent extends ExportImportEvent {
   /// restore format the app re-imports from.
   final ExportFormat format;
 
-  const ExportDataEvent({this.format = ExportFormat.json});
+  /// First and last day to export; null leaves that end open.
+  final DateTime? from;
+  final DateTime? to;
+
+  const ExportDataEvent({
+    this.format = ExportFormat.json,
+    this.from,
+    this.to,
+  });
 
   @override
-  List<Object?> get props => [format];
+  List<Object?> get props => [format, from, to];
 }
 
 class ImportDataEvent extends ExportImportEvent {

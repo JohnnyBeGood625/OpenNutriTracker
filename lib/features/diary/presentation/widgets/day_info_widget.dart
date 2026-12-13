@@ -1,4 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
+import 'package:opennutritracker/core/domain/usecase/get_tracked_day_usecase.dart';
+import 'package:opennutritracker/core/domain/usecase/get_user_usecase.dart';
+import 'package:opennutritracker/core/utils/extensions.dart';
+import 'package:opennutritracker/features/diary/presentation/widgets/day_evaluation_card.dart';
+import 'package:opennutritracker/features/diary/util/day_report_builder.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:intl/intl.dart';
 import 'package:opennutritracker/core/domain/entity/intake_entity.dart';
 import 'package:opennutritracker/core/domain/entity/intake_type_entity.dart';
@@ -183,6 +191,49 @@ class _DayInfoWidgetState extends State<DayInfoWidget> {
         .setDiarySortPreference(mealType.name, sortType.index);
   }
 
+  Future<void> _sendToClaude() async {
+    // Everything read from the context and the widget is taken before the
+    // first await: the Diary can move to another day in the meantime.
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final day = widget.selectedDay;
+    final trackedDay = widget.trackedDayEntity;
+    final meals = {
+      s.breakfastLabel: widget.breakfastIntake,
+      s.lunchLabel: widget.lunchIntake,
+      s.dinnerLabel: widget.dinnerIntake,
+      s.snackLabel: widget.snackIntake,
+    };
+    final activities = widget.userActivities;
+    final names = {
+      for (final activity in activities)
+        activity.id: activity.physicalActivityEntity.getName(context),
+    };
+    final user = await locator<GetUserUsecase>().getUserData();
+    final previous = await locator<GetTrackedDayUsecase>()
+        .getTrackedDaysByRange(
+          DateTime(day.year, day.month, day.day - 7),
+          DateTime(day.year, day.month, day.day - 1),
+        );
+    previous.sort((a, b) => a.day.compareTo(b.day));
+    final report = buildDayReport(
+      day: day,
+      meals: meals,
+      activities: activities,
+      activityName: (activity) => names[activity.id] ?? 'activity',
+      trackedDay: trackedDay,
+      user: user,
+      previousDays: previous
+          .where((d) => d.day.toParsedDay() != day.toParsedDay())
+          .toList(),
+      evaluations: locator<DayJournalRepository>().allEvaluations(),
+    );
+    // A copy on the clipboard too, in case the share sheet is dismissed.
+    await Clipboard.setData(ClipboardData(text: report));
+    messenger.showSnackBar(SnackBar(content: Text(s.reportCopiedSnackbar)));
+    await SharePlus.instance.share(ShareParams(text: report));
+  }
+
   @override
   Widget build(BuildContext context) {
     final trackedDay = widget.trackedDayEntity;
@@ -203,6 +254,13 @@ class _DayInfoWidgetState extends State<DayInfoWidget> {
           ),
         ),
         const SizedBox(height: Dimens.spacing8),
+        if (locator.isRegistered<DayJournalRepository>())
+          DayEvaluationCard(
+            key: ValueKey('evaluation-${widget.selectedDay.toParsedDay()}'),
+            dayKey: widget.selectedDay.toParsedDay(),
+            repository: locator<DayJournalRepository>(),
+            onSendToClaude: _sendToClaude,
+          ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

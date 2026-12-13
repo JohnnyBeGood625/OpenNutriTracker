@@ -4,4 +4,6 @@ enum VerticalListPopupMenuSelections {
   onShare,
   onImport,
   onImportCode,
+  onSaveMeal,
+  onAddSavedMeal,
 }

@@ -1,3 +1,4 @@
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:get_it/get_it.dart';
 import 'package:opennutritracker/core/data/data_source/config_data_source.dart';
@@ -576,6 +577,7 @@ Future<void> initLocator() async {
       locator(),
       locator(),
       locator(),
+      journal: locator<DayJournalRepository>(),
     ),
   );
   locator.registerLazySingleton(
@@ -588,6 +590,7 @@ Future<void> initLocator() async {
       locator(),
       locator(),
       locator(),
+      journal: locator<DayJournalRepository>(),
       restoreTrackedDays:
           (
             write, {
@@ -706,6 +709,7 @@ Future<void> initLocator() async {
   locator.registerLazySingleton<WeightLogDataSource>(
     () => WeightLogDataSource(hiveDBProvider),
   );
+  locator.registerLazySingleton(() => DayJournalRepository(hiveDBProvider));
   locator.registerLazySingleton<FavouriteMealDataSource>(
     () => FavouriteMealDataSource(hiveDBProvider),
   );
