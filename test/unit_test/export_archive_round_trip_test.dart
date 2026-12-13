@@ -28,6 +28,7 @@ import 'package:opennutritracker/core/data/dbo/weight_log_dbo.dart';
 import 'package:opennutritracker/core/data/data_source/custom_activity_template_dbo.dart';
 import 'package:opennutritracker/core/data/repository/config_repository.dart';
 import 'package:opennutritracker/core/data/repository/custom_activity_template_repository.dart';
+import 'package:opennutritracker/core/data/repository/day_journal_repository.dart';
 import 'package:opennutritracker/core/data/repository/favourite_meal_repository.dart';
 import 'package:opennutritracker/core/data/repository/intake_repository.dart';
 import 'package:opennutritracker/core/data/repository/recipe_repository.dart';
@@ -217,6 +218,73 @@ void main() {
     if (await tempRoot.exists()) {
       await tempRoot.delete(recursive: true);
     }
+  });
+
+  test('a date range keeps only its days, both ends included', () async {
+    IntakeDBO intake(int day) => IntakeDBO(
+      id: 'intake-$day',
+      unit: 'g',
+      amount: 100,
+      type: IntakeTypeDBO.lunch,
+      meal: _meal(id: 'soup'),
+      dateTime: DateTime(2026, 10, day, 12),
+    );
+
+    final archive =
+        await ExportDataUsecase(
+          _StubUserActivityRepository(),
+          _StubIntakeRepository([intake(1), intake(2), intake(3), intake(4)]),
+          _StubTrackedDayRepository(),
+          _StubRecipeRepository(),
+          _StubCustomMealDataSource([]),
+          _StubWeightLogRepository(),
+          _StubTemplateRepository(),
+          _StubConfigRepository(),
+          _StubFavouriteMealRepository(),
+        ).assembleArchive(
+          from: DateTime(2026, 10, 2),
+          to: DateTime(2026, 10, 3),
+          userActivityJsonFileName: 'user_activity.json',
+          userIntakeJsonFileName: 'user_intake.json',
+          trackedDayJsonFileName: 'user_tracked_day.json',
+          recipeJsonFileName: 'user_recipes.json',
+          weightLogJsonFileName: 'weight_log.json',
+          customActivityTemplateJsonFileName: 'custom_activity_templates.json',
+        );
+
+    final rows =
+        jsonDecode(
+              utf8.decode(
+                archive.findFile('user_intake.json')!.content as List<int>,
+              ),
+            )
+            as List;
+    expect(rows.map((row) => row['id']), ['intake-2', 'intake-3']);
+  });
+
+  test('a saved meal survives being stored as text', () {
+    final saved = SavedMeal(
+      id: 'a',
+      name: 'Soup dinner',
+      items: [
+        IntakeDBO(
+          id: 'i',
+          unit: 'g',
+          amount: 250,
+          type: IntakeTypeDBO.dinner,
+          meal: _meal(id: 'soup'),
+          dateTime: DateTime(2026, 10, 1, 18),
+        ),
+      ],
+    );
+
+    final restored = SavedMeal.fromJson(
+      jsonDecode(jsonEncode(saved.toJson())) as Map<String, dynamic>,
+    );
+
+    expect(restored.name, 'Soup dinner');
+    expect(restored.items.single.amount, 250);
+    expect(restored.items.single.meal.nutriments.energyKcal100, 40);
   });
 
   for (final format in ExportFormat.values) {
