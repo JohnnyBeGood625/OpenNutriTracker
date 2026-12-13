@@ -242,6 +242,7 @@ void main() {
           _StubConfigRepository(),
           _StubFavouriteMealRepository(),
         ).assembleArchive(
+          format: ExportFormat.json,
           from: DateTime(2026, 10, 2),
           to: DateTime(2026, 10, 3),
           userActivityJsonFileName: 'user_activity.json',
